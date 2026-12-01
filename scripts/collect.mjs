@@ -4,7 +4,21 @@ const SOURCES = [
   // "any" : essaie les adresses dans l'ordre et garde la première qui répond.
   { name: "franceinfo", any: true, feeds: ["https://www.francetvinfo.fr/titres.rss", "https://www.franceinfo.fr/titres.rss"] },
   { name: "France 24", feeds: ["https://www.france24.com/fr/rss"] },
-  { name: "RFI", feeds: ["https://www.rfi.fr/fr/rss"] },
+  // RFI est mise en avant (voir BOOST) : sa une et ses rubriques régionales et thématiques.
+  { name: "RFI", feeds: [
+    "https://www.rfi.fr/fr/rss",
+    ["https://www.rfi.fr/fr/afrique/rss", "monde"],
+    ["https://www.rfi.fr/fr/europe/rss", "monde"],
+    ["https://www.rfi.fr/fr/am%C3%A9riques/rss", "monde"],
+    ["https://www.rfi.fr/fr/moyen-orient/rss", "monde"],
+    ["https://www.rfi.fr/fr/asie-pacifique/rss", "monde"],
+    "https://www.rfi.fr/fr/france/rss",
+    ["https://www.rfi.fr/fr/%C3%A9conomie/rss", "economie"],
+    ["https://www.rfi.fr/fr/environnement/rss", "planete"],
+    ["https://www.rfi.fr/fr/science/rss", "sciences"],
+    ["https://www.rfi.fr/fr/culture/rss", "culture"],
+    ["https://www.rfi.fr/fr/sports/rss", "sport"],
+  ] },
   { name: "Euronews", feeds: ["https://fr.euronews.com/rss"] },
   { name: "France Inter", any: true, feeds: ["https://www.radiofrance.fr/franceinter/rss", "https://www.radiofrance.fr/franceinter/rss.xml"] },
   { name: "France Culture", any: true, feeds: ["https://www.radiofrance.fr/franceculture/rss", "https://www.radiofrance.fr/franceculture/rss.xml"] },
@@ -44,6 +58,9 @@ const META = {
   "TF1 Info": { owner: "Bouygues", lean: "centre-droit" },
   "Le HuffPost": { owner: "Groupe Le Monde", lean: "gauche", leanNote: "indicatif selon l'étude elle-même" },
 };
+// Mise en avant d'une source : son poids dans le classement (1 = normal) et priorité de son article sur la carte.
+const BOOST = { "RFI": 1.6 };
+const weight = name => BOOST[name] || 1;
 const TOP = 5, PER_THEME = 5; // taille de L'essentiel et nombre maximum de sujets par rubrique
 const VIDEO = { name: "HugoDécrypte", feed: "https://www.youtube.com/feeds/videos.xml?channel_id=UCAcAnMF0OrCtUep3Y4M-ZPw" };
 
@@ -102,12 +119,13 @@ export function rank(articles) {
   }
   return clusters.map(c => {
     const names = [...new Set(c.items.map(i => i.source))];
-    const lead = c.items.reduce((x, y) => ((y.ts || 0) > (x.ts || 0) ? y : x));
+    const lead = c.items.reduce((x, y) => (weight(y.source) > weight(x.source) || (weight(y.source) === weight(x.source) && (y.ts || 0) > (x.ts || 0)) ? y : x));
+    const score = names.reduce((t, n) => t + weight(n), 0);
     const counts = {}; for (const i of c.items) counts[i.theme] = (counts[i.theme] || 0) + 1;
     const theme = Object.entries(counts).sort((x, y) => y[1] - x[1])[0][0];
     const links = names.map(n => c.items.filter(i => i.source === n).reduce((x, y) => ((y.ts || 0) > (x.ts || 0) ? y : x))).sort((x, y) => x.source.localeCompare(y.source, "fr")).map(i => ({ source: i.source, title: i.title, url: i.url }));
-    return { title: lead.title, url: lead.url, summary: lead.summary, source: lead.source, ts: lead.ts, theme, video: !!lead.video, n: names.length, links };
-  }).sort((x, y) => y.n - x.n || (y.ts || 0) - (x.ts || 0));
+    return { title: lead.title, url: lead.url, summary: lead.summary, source: lead.source, ts: lead.ts, theme, video: !!lead.video, n: names.length, score, links };
+  }).sort((x, y) => y.score - x.score || (y.ts || 0) - (x.ts || 0)).map(({ score, ...k }) => k);
 }
 
 async function get(url) {
@@ -142,7 +160,7 @@ export async function build(now = Date.now()) {
     const seen = new Set();
     const fresh = out.filter(a => !seen.has(a.url) && seen.add(a.url) && (a.ts === null || (now - a.ts < 26 * 3600e3 && a.ts - now < 3600e3)));
     status.push({ name: s.name, ok, count: fresh.length });
-    return fresh.slice(0, 40);
+    return fresh.sort((x, y) => (y.ts || 0) - (x.ts || 0)).slice(0, BOOST[s.name] ? 60 : 40);
   }));
   let video = null, vok = false;
   try { const v = parseFeed(await get(VIDEO.feed)).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0]; vok = true; if (v) video = { title: v.title, url: v.url, ts: v.ts, source: VIDEO.name }; } catch {}
